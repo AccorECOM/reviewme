@@ -25,7 +25,7 @@ from pathlib import Path
 
 from .config import ROOT_DIR
 from .enrich import ENRICH_FILE, PRS_FILE
-from .ledger import FINDINGS_FILE, RUNS_FILE, SNAPSHOT_DIR, read_all
+from .ledger import FINDINGS_FILE, RUNS_FILE, SNAPSHOT_DIR, read_all, relink_comment_ids
 from .quality import compute, latest
 from .stats import STATS_FILE
 from .triage import TRIAGE_FILE
@@ -69,8 +69,12 @@ def _window(rows: list[dict], limite: str) -> list[dict]:
 
 def load(root: Path, since: timedelta | None = None) -> dict[str, list[dict]]:
     limite = (datetime.now(UTC) - since).isoformat(timespec="seconds") if since else ""
-    return {name: _window(read_all(root, name), limite)
+    rows = {name: read_all(root, name)
             for name in (FINDINGS_FILE, RUNS_FILE, ENRICH_FILE, PRS_FILE, TRIAGE_FILE)}
+    # Findings posted before 1.6.1 have no `comment_id`: take it back from enrich, over the
+    # whole file, before the window cuts a finding from the line that found its comment.
+    rows[FINDINGS_FILE] = relink_comment_ids(rows[FINDINGS_FILE], rows[ENRICH_FILE])
+    return {name: _window(r, limite) for name, r in rows.items()}
 
 
 def strip_triage_text(row: dict) -> dict:

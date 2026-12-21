@@ -394,3 +394,69 @@ def test_control_group_is_not_a_miss():
     unreviewed = {"pr": 20, "reviewed": False, "human_comments": 5}
     reviewed = {"pr": 7, "human_comments": 2, "human_comments_on_silent_lines": 1}
     assert compute([], [], [], [unreviewed, reviewed])["misses"]["human_comments"] == 2
+
+
+# --- Findings posted before 1.6.1: no comment_id in the ledger ---
+
+def _marked(cid, line, content, reviewer="tech", reply_to=None):
+    h = fingerprint_hash("a.swift", content)
+    return {"id": cid, "path": "a.swift", "line": line, "in_reply_to_id": reply_to,
+            "body": f"**[IMPORTANT]** x\n<!-- reviewme:{reviewer}:{h} -->",
+            "user": {"login": "bot"}}
+
+
+def _pre_161():
+    """Two posted findings written without comment_id, one dropped, as 1.6.0 did."""
+    rows = [_row(None, 10, content="let x = y!"),
+            _row(None, 20, content="let z = 1", reviewer="us"),
+            _row(None, 40, fate="dropped_low", conf=40, content="let w = 2")]
+    comments = [_marked(11, 10, "let x = y!"), _marked(12, 20, "let z = 1", reviewer="us"),
+                _marked(13, 10, "let x = y!", reply_to=11),          # a reply, not the root
+                _human(14, 10, "Corrigé", parent=11)]
+    gh = _GH("let z = 1\n", comments,
+             reactions={11: [{"content": "+1", "user": {"login": "dev"}}]})
+    return rows, en.enrich_pr(gh, 7, rows, {}, with_text=False, logger=LOGGER)
+
+
+def test_enrich_finds_the_comment_of_a_finding_without_id():
+    rows, (lines, _) = _pre_161()
+    by = {line["comment_id"]: line for line in lines}
+    assert set(by) == {11, 12}                        # the dropped one stays untracked
+    assert by[11]["fingerprint_gone_at"] == "h2"      # followed, as for any posted finding
+    assert by[11]["reactions"][0]["content"] == "+1"
+    assert by[11]["replies"][0]["label"] == "fixed"
+    assert by[12]["reviewer"] == "us" and by[12]["repo"] == "o/r"
+    assert all(r["comment_id"] is None for r in rows)   # the caller's rows are not edited
+
+
+def test_relink_needs_the_same_reviewer_and_file():
+    rows = [_row(None, 10, content="let x = y!", reviewer="us")]   # posted by `us`
+    gh = _GH("", [_marked(11, 10, "let x = y!", reviewer="tech")])
+    lines, _ = en.enrich_pr(gh, 7, rows, {}, with_text=False, logger=LOGGER)
+    assert lines == []
+
+
+def test_dashboard_and_quality_see_relinked_findings():
+    rows, (lines, pr) = _pre_161()
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "ledger"
+        write_part(root, FINDINGS_FILE, rows)
+        write_part(root, en.ENRICH_FILE, lines)
+        write_part(root, en.PRS_FILE, [pr])
+        data = ex.load(root, timedelta(days=7))
+        q = ex.quality_of(data)
+    assert {f["comment_id"] for f in data[FINDINGS_FILE] if f["fate"] == "posted"} == {11, 12}
+    assert q["posted_judged"] == 2
+    assert q["by_reviewer"]["tech"]["followed"] == 1
+
+
+def test_relink_leaves_known_ids_and_other_repos_alone():
+    from reviewme.ledger import relink_comment_ids
+    known = _row(5, 10, content="let x = y!")
+    other = {**_row(None, 10, content="let x = y!"), "repo": "o/other"}
+    enrich = [{"comment_id": 11, "repo": "o/r", "pr": 7, "reviewer": "tech",
+               "fingerprint": known["fingerprint"]},
+              {"comment_id": 99, "pr": 7, "reviewer": "tech",           # pre-1.7.1 line
+               "fingerprint": known["fingerprint"]}]
+    out = relink_comment_ids([known, other], enrich)
+    assert out[0]["comment_id"] == 5 and out[1]["comment_id"] is None

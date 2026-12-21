@@ -355,3 +355,44 @@ def read_jsonl(path: Path) -> list[dict]:
         logging.getLogger("reviewme").warning("ledger: %d unreadable line(s) ignored "
                                               "in %s", rejected, path)
     return rows
+
+
+def _relink_key(row: dict) -> tuple | None:
+    """What ties a posted finding to its comment: repo, PR, reviewer and the marker hash."""
+    if not row.get("fingerprint") or row.get("pr") is None:
+        return None
+    return (row.get("repo") or "", row.get("pr"), row.get("reviewer") or "",
+            row["fingerprint"])
+
+
+def needs_relink(row: dict) -> bool:
+    """A posted inline finding the ledger could not tie to its comment (before 1.6.1)."""
+    return (row.get("fate") == "posted" and not row.get("in_summary")
+            and not row.get("dry_run") and row.get("comment_id") is None
+            and bool(row.get("fingerprint")))
+
+
+def relink_comment_ids(findings: list[dict], enrich: list[dict]) -> list[dict]:
+    """`findings` with the `comment_id` that `reviewme enrich` found for them.
+
+    Before 1.6.1 every posted inline finding was written with an empty `comment_id`, so
+    nothing could tell what became of it. `reviewme enrich` finds the comment again by its
+    marker (`<!-- reviewme:<reviewer>:<hash> -->`, the hash being the finding's
+    `fingerprint`) and writes `repo`, `pr`, `reviewer` and `fingerprint` on its line. This
+    puts that id back on the finding, so the readers keep keying on `comment_id`.
+    Findings that already have one are left as they are. Returns new dicts, never edits
+    the rows it was given.
+    """
+    ids: dict[tuple, int] = {}
+    for e in enrich:
+        if e.get("comment_id") is not None and e.get("repo") is not None \
+                and (key := _relink_key(e)) is not None:
+            ids.setdefault(key, e["comment_id"])
+    if not ids:
+        return findings
+    out = []
+    for f in findings:
+        if needs_relink(f) and (cid := ids.get(_relink_key(f))) is not None:
+            f = {**f, "comment_id": cid}
+        out.append(f)
+    return out
