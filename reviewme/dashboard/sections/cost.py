@@ -33,6 +33,7 @@ _T = {
         "models": "Model comparison per reviewer",
         "models_note": "Only reviewers that ran on two models or more in this window.",
         "followed_rate": "Acted upon rate", "n_runs": "{n} runs", "n_runs_one": "{n} run",
+        "failed": "CLI error (no model answered)",
     },
     "fr": {
         "total": "coût total", "per_pr": "par PR", "per_run": "par passage",
@@ -47,8 +48,19 @@ _T = {
                        "fenêtre.",
         "followed_rate": "Taux suivi d'effet", "n_runs": "{n} passages",
         "n_runs_one": "{n} passage",
+        "failed": "erreur CLI (aucun modèle n'a répondu)",
     },
 }
+
+
+#: Model key of a run that ended in a CLI error before any model answered: the envelope
+#: names no model, and a bare "?" read as an unknown model that cost nothing.
+FAILED = "!cli_error"
+
+
+def model_of(r: dict) -> str:
+    m = r.get("model") or "?"
+    return FAILED if m == "?" and r.get("is_error") else m
 
 
 def _bucket(rows: list[dict], key) -> dict:
@@ -87,10 +99,12 @@ def compute(ctx: Context) -> dict:
 
     models = {}
     for rid, rows in by_reviewer_rows.items():
-        seen = {r.get("model") or "?" for r in rows}
+        # A failed run says nothing about a model: it is not one side of an A/B.
+        rows = [r for r in rows if model_of(r) != FAILED]
+        seen = {model_of(r) for r in rows}
         if len(seen) < 2:
             continue
-        per = _bucket(rows, lambda r: r.get("model") or "?")
+        per = _bucket(rows, model_of)
         for m, v in per.items():
             posted = [j for j in ctx.judged if j.get("reviewer") == rid
                       and (j.get("model") or "?") == m]
@@ -118,7 +132,7 @@ def compute(ctx: Context) -> dict:
         "by_dev": {k: {**v, "cost_usd": round(v["cost_usd"], 4)}
                    for k, v in sorted(by_dev.items(), key=lambda kv: -kv[1]["cost_usd"])},
         "by_reviewer": _bucket(runs, lambda r: r.get("reviewer") or "?"),
-        "by_model": _bucket(runs, lambda r: r.get("model") or "?"),
+        "by_model": _bucket(runs, model_of),
         "models_by_reviewer": models,
     }
 
@@ -128,13 +142,16 @@ def render(res: dict, ctx: Context) -> str:
     if not res["by_reviewer"]:
         return C.card(C.empty(T["no_data"]))
 
+    def name(k: str) -> str:
+        return T["failed"] if k == FAILED else k
+
     def bucket_table(first: str, data: dict) -> str:
         return C.table([first, T["runs"], T["cost"], T["per_run_col"]],
-                       [(k, v["runs"], C.money(v["cost_usd"]), C.money(v["per_run"], 3))
+                       [(name(k), v["runs"], C.money(v["cost_usd"]), C.money(v["per_run"], 3))
                         for k, v in data.items()], right=(1, 2, 3))
 
     def bucket_reading(data: dict) -> str:
-        return R.top(T["cost"], [(k, v["cost_usd"]) for k, v in data.items()], C.money,
+        return R.top(T["cost"], [(name(k), v["cost_usd"]) for k, v in data.items()], C.money,
                      ctx.language)
 
     out = [
