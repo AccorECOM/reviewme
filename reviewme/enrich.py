@@ -41,7 +41,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from .diff_utils import normalize_line
-from .ledger import FINDINGS_FILE, RUNS_FILE, SCHEMA_VERSION, read_all, write_part
+from .ledger import FINDINGS_FILE, RUNS_FILE, SCHEMA_VERSION, needs_relink, read_all, write_part
 from .reconciler import _MARKER_RE, fingerprint_hash, marker_key
 from .strings import ALL_SIGNATURES
 
@@ -236,6 +236,28 @@ def _last_by_comment(rows: list[dict]) -> dict[int, dict]:
     return out
 
 
+def _relink(rows: list[dict], comments: list[dict]) -> list[dict]:
+    """Give back their `comment_id` to posted findings recorded without one (before 1.6.1).
+
+    The bot's comment carries `<!-- reviewme:<reviewer>:<hash> -->`, and the hash is the
+    finding's `fingerprint`: same reviewer, same file, same hash = the same remark. Only
+    thread roots count (a reply never carries a finding). When the same remark was posted
+    twice, the oldest comment wins, as the finding's first appearance does elsewhere.
+    The enrichment line then holds the id with `repo`, `pr`, `reviewer` and `fingerprint`,
+    which is how the dashboard and the triage find it again (`ledger.relink_comment_ids`).
+    """
+    if not any(needs_relink(r) for r in rows):
+        return rows
+    ids: dict[tuple, int] = {}
+    for c in sorted(comments, key=lambda c: c.get("id") or 0):
+        key = marker_key(c.get("body", "")) if c.get("in_reply_to_id") is None else None
+        if key is not None and c.get("id") is not None:
+            ids.setdefault((key[0], key[1], c.get("path")), c["id"])
+    return [{**r, "comment_id": cid} if needs_relink(r) and (cid := ids.get(
+                (r.get("reviewer"), r.get("fingerprint"), r.get("path")))) is not None
+            else r for r in rows]
+
+
 def enrich_pr(gh, pr_number: int, rows: list[dict], previous: dict[int, dict], *,
               with_text: bool, logger: logging.Logger, now: str | None = None,
               files: _Files | None = None, perms: _Permissions | None = None,
@@ -267,6 +289,7 @@ def enrich_pr(gh, pr_number: int, rows: list[dict], previous: dict[int, dict], *
                     type(e).__name__)
         threads = {}
 
+    rows = _relink(rows, comments)
     humans, human_roots = _human_split(comments)
     replies_by_parent: dict[int, list[dict]] = {}
     for c in humans:
@@ -282,7 +305,7 @@ def enrich_pr(gh, pr_number: int, rows: list[dict], previous: dict[int, dict], *
             continue                       # global comment: no line to track
         prev = previous.get(cid, {})
         line = {"schema_version": SCHEMA_VERSION, "ts": now, "comment_id": cid,
-                "pr": pr_number, "reviewer": row.get("reviewer"),
+                "repo": row.get("repo") or "", "pr": pr_number, "reviewer": row.get("reviewer"),
                 "fingerprint": row.get("fingerprint"), "rule_id": row.get("rule_id"),
                 "head_sha": head}
 

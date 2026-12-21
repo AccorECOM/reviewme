@@ -40,7 +40,15 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from .enrich import ENRICH_FILE, PRS_FILE
-from .ledger import FINDINGS_FILE, RUNS_FILE, SCHEMA_VERSION, new_run_id, read_all, write_part
+from .ledger import (
+    FINDINGS_FILE,
+    RUNS_FILE,
+    SCHEMA_VERSION,
+    new_run_id,
+    read_all,
+    relink_comment_ids,
+    write_part,
+)
 from .models import _extract_json_blob
 from .projects import ReviewerSpec, load_triage_method
 from .scrub import scrub_text
@@ -113,10 +121,12 @@ def assemble(root: Path, since: timedelta, *, repo: str = "", now: datetime | No
         return (r.get("variant", "live") == "live" and not r.get("dry_run")
                 and r.get("ts", "") >= limit and (not repo or r.get("repo") == repo))
 
-    findings = [f for f in read_all(root, FINDINGS_FILE) if keep(f)]
+    enrich_rows = read_all(root, ENRICH_FILE)
+    findings = [f for f in relink_comment_ids(read_all(root, FINDINGS_FILE), enrich_rows)
+                if keep(f)]
     runs = [r for r in read_all(root, RUNS_FILE) if keep(r)]
     reviewed = {r.get("pr") for r in runs + findings}
-    enrich = _latest(read_all(root, ENRICH_FILE), "comment_id")
+    enrich = _latest(enrich_rows, "comment_id")
     out = TriageInput()
 
     posted: dict = {}

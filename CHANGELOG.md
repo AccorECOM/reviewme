@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.7.1
+
+- Fix: remarks posted before 1.6.1 count again. Their `comment_id` was never written, so
+  the dashboard showed 0 posted, an empty Quality page, no reactions and no replies.
+  `reviewme enrich` now finds each one's comment by its marker (same reviewer, same
+  file, same hash as the finding's `fingerprint`) and tracks it like any other; the
+  dashboard, `reviewme export`, `reviewme triage` and `reviewme history` read the id
+  back from `enrich.jsonl`. Nothing is rewritten in `findings.jsonl`. To recover a past
+  period, run `reviewme enrich --since` over it once.
+- `enrich.jsonl` lines carry the `repo`.
+- Dashboard, Cost page: a run that ended in a CLI error before any model answered is
+  named as such instead of the model `?` at 0 $, and stays out of the model comparison.
+
 ## 1.7.0
 
 - `REVIEWME_ALERT_WEBHOOK`: one message to a Slack incoming webhook (or any endpoint that

@@ -47,7 +47,7 @@ wrote them; it reads none of the text fields, except the recurring-miss texts of
 | `has_evidence` | The model cited a proof (`evidence`) |
 | `verification` | `{status, confidence}`: `confirmed`, `refuted` or `skipped` (no verification pass) |
 | `fate` | `posted`, `dropped_low` (below the threshold), `dropped_unverified` (refuted by verification), `out_of_diff` (delivered in the summary), `capped` (comment cap), `deduped` (already commented), `invalid` (no usable path or line) |
-| `comment_id` | GitHub comment carrying the remark (posted now, or existing if `deduped`) |
+| `comment_id` | GitHub comment carrying the remark (posted now, or existing if `deduped`). Empty for inline remarks posted before 1.6.1: `reviewme enrich` finds their comment again by its marker, and readers take the id from `enrich.jsonl` |
 | `in_summary` | Delivered in a global comment rather than inline |
 | `message`, `suggestion` | Text, only with `include_text` |
 
@@ -75,7 +75,7 @@ wrote them; it reads none of the text fields, except the recurring-miss texts of
 
 | Field | Meaning |
 |---|---|
-| `comment_id`, `pr`, `reviewer`, `fingerprint`, `rule_id` | Remark tracked |
+| `comment_id`, `repo`, `pr`, `reviewer`, `fingerprint`, `rule_id` | Remark tracked (`repo` since 1.7.1). For a finding recorded without `comment_id`, the comment is the thread root whose marker has the same reviewer and hash, on the same file |
 | `head_sha` | PR head at enrichment time |
 | `fingerprint_gone_at` | First head commit observed where the commented line no longer exists in the file, while the file still exists: **acted upon** |
 | `file_gone_at` | The file no longer exists at this commit (deleted or renamed): proves nothing, not counted as acted upon |

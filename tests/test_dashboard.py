@@ -903,3 +903,33 @@ def test_roi_without_control_group():
         page, res = build(root, ALL, "fr", now=NOW)
     assert res["roi"]["control_group"] == {"available": False}
     assert "Pas de groupe témoin" in page
+
+
+def test_cli_error_runs_are_not_a_model():
+    """A run that failed before any model answered has model "?": it is named as a CLI
+    error in the cost tables and left out of the model comparison."""
+    from reviewme.dashboard.sections import cost
+    ok = {"model": "m1", "cost_usd": 1.0}
+    failed = {"model": "?", "is_error": True, "cost_usd": 0}
+    assert cost.model_of(ok) == "m1" and cost.model_of(failed) == cost.FAILED
+    assert cost.model_of({"model": "?"}) == "?"              # unknown, but not a failure
+    assert cost.model_of({"model": "m2", "is_error": True}) == "m2"
+
+
+
+def test_cli_error_run_in_page():
+    from dashboard_fixture import _run
+
+    from reviewme.dashboard.sections import cost
+    from reviewme.ledger import RUNS_FILE, write_part
+    with tempfile.TemporaryDirectory() as tmp:
+        root = make_ledger(Path(tmp) / "ledger")
+        write_part(root, RUNS_FILE, [_run("r3", "tech", 0, model="?", is_error=True,
+                                          parsed_ok=False, findings=0)])
+        page, res = build(root, ALL, "fr", now=NOW)
+    c = res["cost"]
+    assert c["by_model"][cost.FAILED]["runs"] == 1
+    assert set(c["models_by_reviewer"]["tech"]) == {"m1", "m2"}
+    assert "erreur CLI (aucun modèle n&#x27;a répondu)" in page or \
+        "erreur CLI (aucun modèle n'a répondu)" in page
+    assert cost.FAILED not in page

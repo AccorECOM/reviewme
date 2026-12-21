@@ -52,7 +52,15 @@ from pathlib import Path
 
 import httpx
 
-from .ledger import FINDINGS_FILE, RUNS_FILE, SCHEMA_VERSION, read_all, write_part
+from .enrich import ENRICH_FILE
+from .ledger import (
+    FINDINGS_FILE,
+    RUNS_FILE,
+    SCHEMA_VERSION,
+    read_all,
+    relink_comment_ids,
+    write_part,
+)
 from .reconciler import marker_key
 from .strings import ALL_SIGNATURES
 
@@ -155,7 +163,7 @@ def _ledger_view(root: Path, repo: str) -> tuple[set[int], dict[int, int]]:
 
     reviewed = {r.get("pr") for r in read_all(root, RUNS_FILE) if mine(r)}
     threads: dict[int, set] = {}
-    for f in read_all(root, FINDINGS_FILE):
+    for f in relink_comment_ids(read_all(root, FINDINGS_FILE), read_all(root, ENRICH_FILE)):
         if mine(f) and f.get("fate") == "posted" and not f.get("in_summary") \
                 and f.get("comment_id") is not None:
             threads.setdefault(f.get("pr"), set()).add(f["comment_id"])
